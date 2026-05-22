@@ -1,0 +1,20 @@
+{
+  "name": "AI Productivity Prompts",
+  "id": "ai-productivity-prompts",
+  "manifestVersion": 1,
+  "version": "1.0.0",
+  "minSupVersion": "13.0.0",
+  "description": "Productivity prompts to use with the AI of your choice to help you plan your day, week, and overcome challenges",
+  "author": "Todo Manager Community",
+  "homepage": "https://github.com/todo-manager/todo-manager",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/todo-manager/todo-manager.git"
+  },
+  "hooks": ["currentTaskChange"],
+  "permissions": ["showSnack", "openDialog", "addTask", "showIndexHtmlAsView"],
+  "iFrame": true,
+  "sidePanel": true,
+  "isSkipMenuEntry": false,
+  "icon": "icon.svg"
+}

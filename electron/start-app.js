@@ -1,0 +1,514 @@
+"use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.startApp = void 0;
+const ipc_handler_1 = require("./ipc-handler");
+const plugin_oauth_1 = require("./plugin-oauth");
+const main_1 = __importStar(require("electron-log/main"));
+const electron_1 = require("electron");
+const path_1 = require("path");
+const debug_1 = require("./debug");
+const electron_dl_1 = __importDefault(require("electron-dl"));
+const ipc_events_const_1 = require("./shared-with-frontend/ipc-events.const");
+const backup_1 = require("./backup");
+const local_file_sync_1 = require("./local-file-sync");
+const full_screen_blocker_1 = require("./full-screen-blocker");
+const CONFIG_1 = require("./CONFIG");
+const lazy_set_interval_1 = require("./shared-with-frontend/lazy-set-interval");
+const indicator_1 = require("./indicator");
+const various_shared_1 = require("./various-shared");
+const main_window_1 = require("./main-window");
+const idle_time_handler_1 = require("./idle-time-handler");
+const task_widget_1 = require("./task-widget/task-widget");
+const protocol_handler_1 = require("./protocol-handler");
+const shared_state_1 = require("./shared-state");
+const clear_stale_idb_locks_1 = require("./clear-stale-idb-locks");
+const gpu_startup_guard_1 = require("./gpu-startup-guard");
+const fs = __importStar(require("fs"));
+const ICONS_FOLDER = __dirname + '/assets/icons/';
+const IS_MAC = process.platform === 'darwin';
+// const DESKTOP_ENV = process.env.DESKTOP_SESSION;
+// const IS_GNOME = DESKTOP_ENV === 'gnome' || DESKTOP_ENV === 'gnome-xorg';
+const IS_DEV = process.env.NODE_ENV === 'DEV';
+let isShowDevTools = IS_DEV;
+let customUrl;
+let isDisableTray = false;
+let forceDarkTray = false;
+let wasUserDataDirSet = false;
+if (IS_DEV) {
+    (0, main_1.log)('Starting in DEV Mode!!!');
+}
+const appIN = electron_1.app;
+let mainWin;
+let idleTimeHandler;
+const startApp = () => {
+    // Initialize protocol handling (registers second-instance listener for URL forwarding)
+    (0, protocol_handler_1.initializeProtocolHandling)(IS_DEV, electron_1.app, () => mainWin);
+    // LOAD IPC STUFF
+    (0, ipc_handler_1.initIpcInterfaces)();
+    main_1.default.initialize();
+    electron_1.app.commandLine.appendSwitch('enable-speech-dispatcher');
+    // work around for #4375
+    // https://github.com/todo-manager/todo-manager/issues/4375#issuecomment-2883838113
+    // https://github.com/electron/electron/issues/46538#issuecomment-2808806722
+    electron_1.app.commandLine.appendSwitch('gtk-version', '3');
+    // Force X11 in Snap on Wayland sessions or when the gnome-42-2204 runtime
+    // is missing. Chromium's Wayland EGL/GBM init can fail against the Mesa
+    // shipped by gnome-42-2204 when the snap runtime's Mesa version drifts
+    // out of sync with what Electron's Chromium expects, producing
+    // "Failed to get system egl display" / "MESA-LOADER failed to open
+    // dri_gbm.so" and a failed GPU process. The X11 ozone backend avoids the
+    // failing Wayland EGL init path while keeping hardware acceleration — at
+    // the cost of Wayland-native features (fractional scaling, per-monitor
+    // HiDPI, native IME, client-side decorations). Override with
+    // `--ozone-platform=wayland`.
+    // IMPORTANT: must run before app.whenReady() — ozone platform is read
+    // during Chromium init and cannot be changed after ready fires.
+    const hasOzoneOverride = process.argv.some((arg) => arg === '--ozone-platform' || arg.startsWith('--ozone-platform='));
+    if (process.platform === 'linux' && process.env.SNAP && !hasOzoneOverride) {
+        const isWaylandSession = process.env.XDG_SESSION_TYPE === 'wayland' || !!process.env.WAYLAND_DISPLAY;
+        let isGnomePlatformMissing = false;
+        try {
+            const gnomePlatformPath = (0, path_1.join)(process.env.SNAP || '', 'gnome-platform');
+            isGnomePlatformMissing =
+                !fs.existsSync(gnomePlatformPath) ||
+                    fs.readdirSync(gnomePlatformPath).length === 0;
+        }
+        catch {
+            isGnomePlatformMissing = true;
+        }
+        if (isWaylandSession || isGnomePlatformMissing) {
+            electron_1.app.commandLine.appendSwitch('ozone-platform', 'x11');
+            (0, main_1.log)(`Snap: forcing X11 (wayland=${isWaylandSession}, gnomePlatformMissing=${isGnomePlatformMissing}, XDG_SESSION_TYPE=${process.env.XDG_SESSION_TYPE ?? 'unset'}, WAYLAND_DISPLAY=${process.env.WAYLAND_DISPLAY ? 'set' : 'unset'})`);
+        }
+    }
+    // NOTE: needs to be executed before everything else
+    process.argv.forEach((val) => {
+        if (val && val.includes('--disable-tray')) {
+            isDisableTray = true;
+            (0, main_1.log)('Disable tray icon');
+        }
+        if (val && val.includes('--force-dark-tray')) {
+            forceDarkTray = true;
+            (0, main_1.log)('Force dark mode for tray icon');
+        }
+        if (val && val.includes('--user-data-dir=')) {
+            const customUserDir = val
+                .replace('--user-data-dir=', '')
+                .trim()
+                .replace(/[\/\\]+$/, ''); // Remove trailing slashes
+            (0, main_1.log)('Using custom directory for user data', customUserDir);
+            electron_1.app.setPath('userData', customUserDir);
+            wasUserDataDirSet = true;
+        }
+        if (val && val.includes('--custom-url=')) {
+            customUrl = val.replace('--custom-url=', '').trim();
+            (0, main_1.log)('Using custom url', customUrl);
+        }
+        if (val && val.includes('--dev-tools')) {
+            isShowDevTools = true;
+        }
+    });
+    // TODO remove at one point in the future and only leave the directory setting part
+    // Special handling for snaps, since default user folder will cause problems when updating
+    if (!wasUserDataDirSet &&
+        process.platform === 'linux' &&
+        process.env.SNAP &&
+        process.env.SNAP_USER_COMMON) {
+        // COPY LEGACY SNAP DATA TO COMMON DIRECTORY
+        // -----------------------------------------
+        const appName = electron_1.app.getName();
+        const commonDir = process.env.SNAP_USER_COMMON;
+        const newPath = (0, path_1.join)(commonDir, '.config', appName);
+        // SET COMMON DIRECTORY AS USER DATA DIRECTORY
+        // -------------------------------------------
+        // set userDa dir to common data to avoid the data being accessed by the update process
+        electron_1.app.setPath('userData', newPath);
+        electron_1.app.setAppLogsPath();
+    }
+    // Defense-in-depth against GPU init failures on confined Linux packages
+    // (Snap Mesa ABI drift, missing DRI nodes under Flatpak, etc.) where the
+    // main process stays alive but the GPU process crashes at init and the
+    // window never renders. `--disable-gpu` avoids the hardware Mesa DRI
+    // driver load path — which is the ABI-drift source on confined Snap.
+    // Note: `--disable-gpu` does NOT guarantee "no GPU process" on Linux
+    // (Chromium may still run a GPU process in SwiftShader or
+    // DisplayCompositor mode), but those modes don't dlopen Mesa DRI
+    // drivers, which is what matters for this bug. `--disable-software-
+    // rasterizer` is added as belt-and-braces; the combined pair is what
+    // Chromium's own GPU integration tests treat as "no GPU process."
+    // `app.disableHardwareAcceleration()` only disables compositor accel
+    // and leaves the failing GPU-process-init path active.
+    //
+    // `--ozone-platform=x11` is also stacked: on Chromium 140+/Electron 38+
+    // the Wayland auto-detection can dlopen libgbm in browser-side init
+    // before the GPU-process gate, so the flag pair alone is a false
+    // negative on Flatpak+Wayland hosts. On Snap this is redundant with
+    // the X11 widening block above, but appending twice is harmless (last
+    // value wins in Chromium argv parsing).
+    //
+    // IMPORTANT: must stay after every `app.setPath('userData', ...)` call
+    // above — the marker lives in userData.
+    const gpuDecision = (0, gpu_startup_guard_1.evaluateGpuStartupGuard)(electron_1.app.getPath('userData'));
+    if (gpuDecision.disableGpu) {
+        electron_1.app.commandLine.appendSwitch('disable-gpu');
+        electron_1.app.commandLine.appendSwitch('disable-software-rasterizer');
+        electron_1.app.commandLine.appendSwitch('ozone-platform', 'x11');
+        (0, main_1.log)(`Disabling GPU acceleration (reason: ${gpuDecision.reason}). ` +
+            `Set SP_ENABLE_GPU=1 to force-enable on the next launch` +
+            (gpuDecision.markerPath ? ` or delete ${gpuDecision.markerPath}.` : '.'));
+    }
+    (0, debug_1.initDebug)({ showDevTools: isShowDevTools }, IS_DEV);
+    // NOTE: opening the folder crashes the mas build
+    if (!IS_MAC) {
+        (0, electron_dl_1.default)({
+            openFolderWhenDone: true,
+            onCompleted: (file) => {
+                if (mainWin) {
+                    mainWin.webContents.send(ipc_events_const_1.IPC.ANY_FILE_DOWNLOADED, file);
+                }
+            },
+        });
+    }
+    // Allow invalid certificates for self-hosted services (Jira, GitLab, Redmine, etc.)
+    // WARNING: This bypasses certificate validation for ALL URLs. Many users rely on
+    // self-signed certificates for their self-hosted integrations, so removing this
+    // would be a breaking change. The trade-off is reduced TLS security in exchange
+    // for compatibility with self-hosted servers.
+    appIN.on('certificate-error', (event, webContents, url, err, certificate, callback) => {
+        (0, main_1.warn)(`Certificate error for ${url}: ${err}`);
+        event.preventDefault();
+        callback(true);
+    });
+    // APP EVENT LISTENERS
+    // -------------------
+    // Force "regular" activation policy + show the dock icon when running
+    // under the screenshot pipeline. Playwright's `_electron.launch` spawns
+    // Electron as a child of node, and macOS doesn't always promote child-
+    // spawned Electron processes to a full GUI app — the result is a window
+    // with no traffic-lights despite `titleBarStyle: 'hiddenInset'`. The
+    // installed SP build doesn't hit this because it's launched as an .app
+    // bundle. Gating on `SP_SCREENSHOT_MODE=1` so normal users are unaffected.
+    if (IS_MAC && process.env.SP_SCREENSHOT_MODE === '1') {
+        appIN.on('ready', () => {
+            try {
+                appIN.setActivationPolicy?.('regular');
+            }
+            catch {
+                /* setActivationPolicy is macOS-only — guarded above, but swallow */
+            }
+            try {
+                appIN.dock?.show();
+            }
+            catch {
+                /* dock.show is macOS-only — guarded above, but swallow */
+            }
+        });
+    }
+    appIN.on('ready', () => {
+        // Clear GPU cache when Electron version changes to prevent blank/black screens.
+        // Stale GPU shader caches from old Electron versions cause rendering failures.
+        // Pattern used by Obsidian's Flatpak wrapper.
+        if (process.platform === 'linux') {
+            const userDataPath = electron_1.app.getPath('userData');
+            const versionFile = (0, path_1.join)(userDataPath, '.electron-version');
+            const currentVersion = process.versions.electron;
+            try {
+                let lastVersion = '';
+                try {
+                    lastVersion = fs.readFileSync(versionFile, 'utf8').trim();
+                }
+                catch {
+                    // File doesn't exist on first run
+                }
+                if (lastVersion !== currentVersion) {
+                    const gpuCachePath = (0, path_1.join)(userDataPath, 'GPUCache');
+                    if (fs.existsSync(gpuCachePath)) {
+                        fs.rmSync(gpuCachePath, { recursive: true, force: true });
+                        (0, main_1.log)(`Cleared GPUCache after Electron upgrade (${lastVersion} -> ${currentVersion})`);
+                    }
+                    fs.mkdirSync(userDataPath, { recursive: true });
+                    fs.writeFileSync(versionFile, currentVersion);
+                }
+            }
+            catch (e) {
+                (0, main_1.log)('Failed to check/clear GPU cache:', e);
+            }
+        }
+    });
+    appIN.on('ready', () => createMainWin());
+    appIN.on('ready', () => (0, backup_1.initBackupAdapter)());
+    appIN.on('ready', () => (0, local_file_sync_1.initLocalFileSyncAdapter)());
+    appIN.on('ready', () => (0, full_screen_blocker_1.initFullScreenBlocker)(IS_DEV));
+    if (!isDisableTray) {
+        appIN.on('ready', createIndicator);
+    }
+    appIN.on('activate', () => {
+        // On OS X it's common to re-create a window in the app when the
+        // dock icon is clicked and there are no other windows open.
+        if (mainWin === null) {
+            createMainWin();
+        }
+        else {
+            showApp();
+        }
+    });
+    appIN.on('ready', () => {
+        // Initialize idle time handler
+        idleTimeHandler = new idle_time_handler_1.IdleTimeHandler();
+        let suspendStart;
+        // Prevent overlapping async idle checks.
+        // lazySetInterval schedules the next tick regardless of whether the previous
+        // check finished. Our idle detection on Wayland may spawn external commands
+        // (gdbus/dbus-send/xprintidle/loginctl) which can take close to or longer than
+        // the poll interval. Without this guard, multiple checks can run concurrently,
+        // causing timeouts and subsequent 0ms readings, which looks like "only one
+        // idle event was ever sent". This ensures at most one check runs at a time.
+        let isCheckingIdle = false;
+        const sendIdleMsgIfOverMin = (idleTime) => {
+            // sometimes when starting a second instance we get here although we don't want to
+            if (!mainWin) {
+                (0, main_1.info)('special case occurred when trackTimeFn is called even though, this is a second instance of the app');
+                return { sent: false, reason: 'no-window' };
+            }
+            if ((0, shared_state_1.getIsQuiting)()) {
+                return { sent: false, reason: 'quitting' };
+            }
+            if (idleTime <= CONFIG_1.CONFIG.MIN_IDLE_TIME) {
+                return { sent: false, reason: 'below-threshold' };
+            }
+            mainWin.webContents.send(ipc_events_const_1.IPC.IDLE_TIME, idleTime);
+            return { sent: true };
+        };
+        // --------IDLE HANDLING---------
+        let consecutiveFailures = 0;
+        // init time tracking interval
+        (0, main_1.log)(`🚀 Starting idle time tracking (interval: ${CONFIG_1.CONFIG.IDLE_PING_INTERVAL}ms, threshold: ${CONFIG_1.CONFIG.MIN_IDLE_TIME}ms)`);
+        const stopIdleChecks = (0, lazy_set_interval_1.lazySetInterval)(async () => {
+            // Skip if a previous check is still in flight
+            if (isCheckingIdle) {
+                return;
+            }
+            isCheckingIdle = true;
+            const startTime = Date.now();
+            try {
+                const idleTime = await idleTimeHandler.getIdleTime();
+                const checkDuration = Date.now() - startTime;
+                consecutiveFailures = 0;
+                const sendResult = sendIdleMsgIfOverMin(idleTime);
+                const actionSummary = sendResult.sent
+                    ? 'sent'
+                    : `skipped:${sendResult.reason ?? 'unknown'}`;
+                const logParts = [
+                    `idle=${idleTime}ms`,
+                    `method=${idleTimeHandler.currentMethod}`,
+                    `duration=${checkDuration}ms`,
+                    `threshold=${CONFIG_1.CONFIG.MIN_IDLE_TIME}ms`,
+                    `action=${actionSummary}`,
+                ];
+                main_1.default.debug(`🕘 Idle check (${logParts.join(', ')})`);
+            }
+            catch (error) {
+                consecutiveFailures += 1;
+                (0, main_1.log)('💥 Error getting idle time, falling back to powerMonitor:', error);
+                if (consecutiveFailures >= 3) {
+                    stopIdleChecks();
+                }
+            }
+            finally {
+                isCheckingIdle = false;
+            }
+        }, CONFIG_1.CONFIG.IDLE_PING_INTERVAL);
+        // --------END IDLE HANDLING---------
+        // Track whether window was visible before suspend/lock so we only
+        // restore keyboard focus for windows that were actually in use.
+        // Using showOrFocus() unconditionally would surface hidden/minimized
+        // windows on every wake/unlock — a UX regression.
+        let wasVisibleBeforeSuspend = false;
+        electron_1.powerMonitor.on('suspend', () => {
+            (0, main_1.log)('powerMonitor: System suspend detected');
+            wasVisibleBeforeSuspend = mainWin.isVisible() && !mainWin.isMinimized();
+            (0, shared_state_1.setIsLocked)(true);
+            suspendStart = Date.now();
+            mainWin.webContents.send(ipc_events_const_1.IPC.SUSPEND);
+        });
+        electron_1.powerMonitor.on('lock-screen', () => {
+            (0, main_1.log)('powerMonitor: Screen lock detected');
+            wasVisibleBeforeSuspend = mainWin.isVisible() && !mainWin.isMinimized();
+            (0, shared_state_1.setIsLocked)(true);
+            suspendStart = Date.now();
+            mainWin.webContents.send(ipc_events_const_1.IPC.SUSPEND);
+        });
+        electron_1.powerMonitor.on('resume', () => {
+            const idleTime = Date.now() - suspendStart;
+            (0, main_1.log)(`powerMonitor: System resume detected. Idle time: ${idleTime}ms`);
+            (0, shared_state_1.setIsLocked)(false);
+            sendIdleMsgIfOverMin(idleTime);
+            mainWin.webContents.send(ipc_events_const_1.IPC.RESUME);
+            // Restore keyboard focus only if window was visible before suspend (electron#20464)
+            if (wasVisibleBeforeSuspend) {
+                (0, various_shared_1.showOrFocus)(mainWin);
+            }
+        });
+        electron_1.powerMonitor.on('unlock-screen', () => {
+            const idleTime = Date.now() - suspendStart;
+            (0, main_1.log)(`powerMonitor: Screen unlock detected. Idle time: ${idleTime}ms`);
+            (0, shared_state_1.setIsLocked)(false);
+            sendIdleMsgIfOverMin(idleTime);
+            mainWin.webContents.send(ipc_events_const_1.IPC.RESUME);
+            // Restore keyboard focus only if window was visible before lock (electron#20464)
+            if (wasVisibleBeforeSuspend) {
+                (0, various_shared_1.showOrFocus)(mainWin);
+            }
+        });
+    });
+    appIN.on('will-quit', () => {
+        // un-register all shortcuts.
+        electron_1.globalShortcut.unregisterAll();
+        // Safe to remove IPC listeners here: all windows are closed and before-close
+        // IPC flows (sync, finish-day) are guaranteed to have completed.
+        electron_1.ipcMain.removeAllListeners();
+    });
+    appIN.on('before-quit', (event) => {
+        (0, main_1.log)('App before-quit: isQuiting=', (0, shared_state_1.getIsQuiting)());
+        if (!(0, shared_state_1.getIsQuiting)()) {
+            // Native quit path (Cmd+Q, Dock > Quit on macOS): app.quit() was called
+            // by the OS without going through quitApp(), so isQuiting was never set.
+            // Prevent the immediate quit and delegate to the window close handler,
+            // which manages the before-close callback flow (sync, finish-day, etc.)
+            // and sets isQuiting=true before re-quitting.
+            event.preventDefault();
+            const win = (0, main_window_1.getWin)();
+            if (win && !win.isDestroyed()) {
+                // Ensure the close handler takes the real close path (not the minimize-to-tray
+                // hide branch) so the before-close IPC flow (sync, finish-day) completes.
+                (0, shared_state_1.setIsMinimizeToTray)(false);
+                win.close();
+            }
+            else {
+                // No window to close — set flag and re-trigger quit directly.
+                (0, various_shared_1.quitApp)();
+            }
+            return;
+        }
+        // isQuiting=true: all before-close IPC work is complete — safe to clean up.
+        idleTimeHandler?.dispose();
+        (0, task_widget_1.destroyTaskWidget)();
+        if (global.gc) {
+            global.gc();
+        }
+    });
+    appIN.on('window-all-closed', () => {
+        (0, main_1.log)('Quit after all windows being closed');
+        // Force quit the app
+        electron_1.app.quit();
+        // If app doesn't quit within 2 seconds, force exit
+        setTimeout(() => {
+            (0, main_1.log)('Force exiting app as it did not quit properly');
+            electron_1.app.exit(0);
+        }, 2000);
+    });
+    process.on('uncaughtException', (err) => {
+        console.log(err);
+        process.exit(333);
+    });
+    // AUTO-UPDATER
+    // ------------
+    // appIN.on('ready', () => {
+    //  // init auto-updates
+    //  log.info('INIT AUTO UPDATES');
+    //  // log.info(autoUpdater.getFeedURL());
+    //  autoUpdater.logger = log;
+    //  autoUpdater.logger.transports.file.level = 'info';
+    //  autoUpdater.checkForUpdatesAndNotify();
+    // });
+    //
+    // autoUpdater.on('update-downloaded', (ev, info) => {
+    //  log(ev);
+    //  // Wait 5 seconds, then quit and install
+    //  // In your application, you don't need to wait 5 seconds.
+    //  // You could call autoUpdater.quitAndInstall(); immediately
+    //  setTimeout(function() {
+    //    autoUpdater.quitAndInstall();
+    //  }, 5000)
+    // });
+    // HELPER FUNCTIONS
+    // ----------------
+    // eslint-disable-next-line prefer-arrow/prefer-arrow-functions
+    function createIndicator() {
+        (0, indicator_1.initIndicator)({
+            app: electron_1.app,
+            showApp,
+            quitApp: various_shared_1.quitApp,
+            ICONS_FOLDER,
+            forceDarkTray,
+        });
+    }
+    // eslint-disable-next-line prefer-arrow/prefer-arrow-functions
+    async function createMainWin() {
+        // Remove stale LevelDB LOCK files before the renderer opens IndexedDB.
+        // Orphaned locks from unclean session shutdowns block the backing store open.
+        await (0, clear_stale_idb_locks_1.clearStaleLevelDbLocks)(electron_1.app.getPath('userData'));
+        mainWin = await (0, main_window_1.createWindow)({
+            app: electron_1.app,
+            IS_DEV,
+            ICONS_FOLDER,
+            quitApp: various_shared_1.quitApp,
+            customUrl,
+        });
+        (0, plugin_oauth_1.initPluginOAuth)(mainWin);
+        // Process any pending protocol URLs after window is created
+        setTimeout(() => {
+            (0, protocol_handler_1.processPendingProtocolUrls)(mainWin);
+        }, 1000);
+    }
+    // eslint-disable-next-line prefer-arrow/prefer-arrow-functions
+    function showApp() {
+        (0, various_shared_1.showOrFocus)(mainWin);
+    }
+    // required for graceful closing
+    // @see: https://github.com/electron/electron/issues/5708
+    process.on('exit', () => {
+        setTimeout(() => {
+            (0, main_1.log)('Quit after process exit');
+            electron_1.app.quit();
+        }, 100);
+    });
+};
+exports.startApp = startApp;
+//# sourceMappingURL=start-app.js.map

@@ -1,0 +1,47 @@
+# Secrets and local env
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Dependencies and package managers
+node_modules/
+
+# Build and framework output
+.next/
+dist/
+build/
+.angular/
+.tmp/
+
+# Databases and local data
+*.db
+*.sqlite
+*.sqlite3
+
+# SSH and private keys
+.ssh/
+*.pem
+*.key
+id_rsa
+id_ed25519
+!id_ed25519.pub
+
+# Generated from .env (run `npm run env`)
+src/app/config/env.generated.ts
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+*.swo
+
+# Logs and coverage
+*.log
+npm-debug.log*
+coverage/
+.nyc_output/
+
+# Electron / mobile build artifacts (when outside .tmp)
+embedded.provisionprofile

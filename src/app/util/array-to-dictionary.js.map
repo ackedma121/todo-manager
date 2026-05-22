@@ -1,0 +1,1 @@
+{"version":3,"file":"array-to-dictionary.js","sourceRoot":"","sources":["array-to-dictionary.ts"],"names":[],"mappings":";;;AAEO,MAAM,iBAAiB,GAAG,CAC/B,GAAQ,EACO,EAAE;IACjB,OAAO,GAAG,CAAC,MAAM,CACf,CAAC,GAAkB,EAAE,EAAE,EAAiB,EAAE,CAAC,CAAC;QAC1C,GAAG,GAAG;QACN,CAAC,EAAE,CAAC,EAAE,CAAC,EAAE,EAAE;KACZ,CAAC,EACF,EAAE,CACH,CAAC;AACJ,CAAC,CAAC;AAVW,QAAA,iBAAiB,qBAU5B"}

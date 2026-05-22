@@ -1,0 +1,1 @@
+{"version":3,"file":"is-android-web-view.js","sourceRoot":"","sources":["is-android-web-view.ts"],"names":[],"mappings":";;;AAAA,wCAA+C;AAElC,QAAA,mBAAmB,GAAG,CAAC,CAAE,MAAc,CAAC,UAAU,CAAC;AACnD,QAAA,cAAc,GAAG,CAAC,CAAE,MAAc,CAAC,SAAS,CAAC;AAE1D;;;GAGG;AACU,QAAA,yBAAyB,GAAG,IAAI,qBAAc,CACzD,qBAAqB,EACrB;IACE,UAAU,EAAE,MAAM;IAClB,OAAO,EAAE,GAAG,EAAE,CAAC,2BAAmB;CACnC,CACF,CAAC"}

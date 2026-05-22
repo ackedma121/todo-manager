@@ -1,0 +1,1 @@
+{"version":3,"file":"persistent-action.interface.js","sourceRoot":"","sources":["persistent-action.interface.ts"],"names":[],"mappings":";;;AAsBA,kFAAkF;AAC3E,MAAM,kBAAkB,GAAG,CAAC,MAAc,EAA8B,EAAE;IAC/E,MAAM,CAAC,GAAG,MAA0B,CAAC;IACrC,OAAO,CAAC,CAAC,CAAC,IAAI,CAAC,CAAC,CAAC,CAAC,IAAI,IAAI,CAAC,CAAC,IAAI,CAAC,YAAY,KAAK,IAAI,CAAC;AACzD,CAAC,CAAC;AAHW,QAAA,kBAAkB,sBAG7B"}
